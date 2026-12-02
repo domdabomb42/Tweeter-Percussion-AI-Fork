@@ -1,5 +1,5 @@
 param(
-    [string]$FeedbackDir = (Join-Path $env:LOCALAPPDATA 'TweeterAIPercussion\feedback'),
+    [string]$FeedbackDir = (Join-Path $env:LOCALAPPDATA 'TweeterAIPercussionV5\feedback'),
     [string]$DpoRoot = '',
     [string]$PdExecutable = '',
     [int]$Port = 19785,
@@ -11,8 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $tweeterRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repositoryRoot = (Resolve-Path (Join-Path $tweeterRoot '..\..')).Path
-$modelRoot = Join-Path $repositoryRoot 'apps\smollm135\V4EA-synth'
-$outputRoot = Join-Path $repositoryRoot 'apps\smollm135\MostRecentOutput'
+$modelRoot = Join-Path $repositoryRoot 'apps\smollm135\V5-variedOrder'
+$outputRoot = Join-Path $modelRoot 'output_countdown_v1'
 if (-not $DpoRoot) { $DpoRoot = Join-Path $outputRoot 'DPOPreferenceRuns' }
 $FeedbackDir = [IO.Path]::GetFullPath($FeedbackDir)
 $DpoRoot = [IO.Path]::GetFullPath($DpoRoot)
@@ -24,10 +24,17 @@ $stderr = Join-Path $FeedbackDir 'bridge.stderr.log'
 $identityText = $FeedbackDir.ToLowerInvariant() + '|' + $DpoRoot.ToLowerInvariant()
 $identityBytes = [Text.Encoding]::UTF8.GetBytes($identityText)
 $sha = [Security.Cryptography.SHA256]::Create()
-try { $identity = ([BitConverter]::ToString($sha.ComputeHash($identityBytes)) -replace '-', '').ToLowerInvariant() }
+try {
+    $identity = ([BitConverter]::ToString($sha.ComputeHash($identityBytes)) -replace '-', '').ToLowerInvariant()
+    $legacyFeedback = [IO.Path]::GetFullPath((Join-Path $env:LOCALAPPDATA 'TweeterAIPercussion\feedback'))
+    $legacyDpo = [IO.Path]::GetFullPath((Join-Path $repositoryRoot 'apps\smollm135\MostRecentOutput\DPOPreferenceRuns'))
+    $legacyText = $legacyFeedback.ToLowerInvariant() + '|' + $legacyDpo.ToLowerInvariant()
+    $legacyIdentity = ([BitConverter]::ToString($sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($legacyText))) -replace '-', '').ToLowerInvariant()
+}
 finally { $sha.Dispose() }
 
 function Test-AIBridge {
+    param([string]$ExpectedIdentity)
     $client = [Net.Sockets.TcpClient]::new()
     try {
         $client.Connect('127.0.0.1', $Port)
@@ -36,7 +43,7 @@ function Test-AIBridge {
         for ($i = 0; $i -lt 3; $i++) {
             $line = $reader.ReadLine()
             if ($line -match '^ai_bridge ([0-9a-f]{64});$') {
-                return ($Matches[1] -eq $identity)
+                return ($Matches[1] -eq $ExpectedIdentity)
             }
         }
         return $false
@@ -46,13 +53,15 @@ function Test-AIBridge {
 }
 
 $running = $false
+$legacyRunning = $false
 try {
-    $running = Test-AIBridge
-    if (-not $running) { throw "Port $Port is occupied by a different AI bridge or service." }
+    $running = Test-AIBridge -ExpectedIdentity $identity
+    if (-not $running) { $legacyRunning = Test-AIBridge -ExpectedIdentity $legacyIdentity }
+    if (-not $running -and -not $legacyRunning) { throw "Port $Port is occupied by a different AI bridge or service." }
 } catch [Net.Sockets.SocketException] { }
 
 if ($Stop) {
-    if (-not $running) { Write-Host 'AI bridge is not running.'; return }
+    if (-not $running -and -not $legacyRunning) { Write-Host 'AI bridge is not running.'; return }
     $client = [Net.Sockets.TcpClient]::new('127.0.0.1', $Port)
     try {
         $bytes = [Text.Encoding]::UTF8.GetBytes("shutdown;`n")
@@ -62,8 +71,11 @@ if ($Stop) {
     return
 }
 
+if ($legacyRunning) { throw "The V4EA bridge is running on port $Port. Run this script with -Stop, then start it again to load V5." }
+
 if (-not $running) {
-    $arguments = @('-m', 'percussion_generation_v4ea', 'plugin-serve',
+    $arguments = @('-m', 'percussion_generation_v4ea',
+                   '--output-dir', ('"' + $outputRoot + '"'), 'plugin-serve',
                    '--feedback-dir', ('"' + $FeedbackDir + '"'),
                    '--dpo-root', ('"' + $DpoRoot + '"'), '--port', "$Port")
     if ($Cpu) { $arguments += '--cpu' }
@@ -74,7 +86,7 @@ if (-not $running) {
     while ([DateTime]::UtcNow -lt $deadline) {
         if ($process.HasExited) { throw "AI bridge exited with code $($process.ExitCode). See $stderr" }
         try {
-            $running = Test-AIBridge
+            $running = Test-AIBridge -ExpectedIdentity $identity
             if (-not $running) { throw "Port $Port is occupied by a different AI bridge or service." }
             break
         } catch [Net.Sockets.SocketException] { Start-Sleep -Milliseconds 500 }
