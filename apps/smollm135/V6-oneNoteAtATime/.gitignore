@@ -1,0 +1,4 @@
+output_oneNoteAtATime_v1/
+output_countdown_v1/
+__pycache__/
+.pytest_cache/
