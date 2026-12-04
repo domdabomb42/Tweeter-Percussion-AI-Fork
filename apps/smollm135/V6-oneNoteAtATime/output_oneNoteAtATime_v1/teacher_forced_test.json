@@ -1,0 +1,311 @@
+{
+  "partition": "test",
+  "checkpoint": "C:\\Users\\jklus\\Downloads\\APCSA Code\\l2ork2\\apps\\smollm135\\V6-oneNoteAtATime\\output_oneNoteAtATime_v1\\checkpoints\\rhythm_coverage_v1\\best_adapter",
+  "prepared_dataset_sha256": "254a130d9ddddd83c869c09b071afe58cab051b9860ef3b8ea09eaeeff7f5829",
+  "pairs": 5,
+  "states": 41,
+  "all": {
+    "states": 41,
+    "set_cross_entropy": 3.131531645612019,
+    "top1_valid_accuracy": 0.12195121951219512,
+    "top3_valid_accuracy": 0.12195121951219512,
+    "top5_valid_accuracy": 0.24390243902439024,
+    "mean_valid_probability_mass": 0.09102565685014535,
+    "mean_end_probability": 0.4019020199775696,
+    "end_top1_rate": 1.0,
+    "mean_occupied_probability_before_mask": 0.03624780796377397
+  },
+  "incomplete": {
+    "states": 36,
+    "set_cross_entropy": 3.454237355126275,
+    "top1_valid_accuracy": 0.0,
+    "top3_valid_accuracy": 0.0,
+    "top5_valid_accuracy": 0.1388888888888889,
+    "mean_valid_probability_mass": 0.041264707623567015,
+    "mean_end_probability": 0.39531834340757793,
+    "end_top1_rate": 1.0,
+    "mean_occupied_probability_before_mask": 0.032471316788966455
+  },
+  "completed": {
+    "states": 5,
+    "set_cross_entropy": 0.808050537109375,
+    "top1_valid_accuracy": 1.0,
+    "top3_valid_accuracy": 1.0,
+    "top5_valid_accuracy": 1.0,
+    "mean_valid_probability_mass": 0.4493044912815094,
+    "mean_end_probability": 0.4493044912815094,
+    "end_top1_rate": 1.0,
+    "mean_occupied_probability_before_mask": 0.06343854442238808
+  },
+  "by_revealed_count": {
+    "0": {
+      "states": 5,
+      "set_cross_entropy": 2.5161170959472656,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.4,
+      "mean_valid_probability_mass": 0.08447410389780999,
+      "mean_end_probability": 0.24081922173500062,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.0
+    },
+    "1": {
+      "states": 5,
+      "set_cross_entropy": 2.957436752319336,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.4,
+      "mean_valid_probability_mass": 0.056109119951725,
+      "mean_end_probability": 0.4057006001472473,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.011376743577420712
+    },
+    "2": {
+      "states": 5,
+      "set_cross_entropy": 3.2000389099121094,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.2,
+      "mean_valid_probability_mass": 0.04523134902119637,
+      "mean_end_probability": 0.424627947807312,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.019896789640188216
+    },
+    "3": {
+      "states": 5,
+      "set_cross_entropy": 3.4688800811767577,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.03606937937438488,
+      "mean_end_probability": 0.4329472541809082,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.028180724754929543
+    },
+    "4": {
+      "states": 5,
+      "set_cross_entropy": 3.8353179931640624,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.026413163542747496,
+      "mean_end_probability": 0.42244609594345095,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.04022422730922699
+    },
+    "5": {
+      "states": 5,
+      "set_cross_entropy": 3.339917755126953,
+      "top1_valid_accuracy": 0.2,
+      "top3_valid_accuracy": 0.2,
+      "top5_valid_accuracy": 0.2,
+      "mean_valid_probability_mass": 0.12595152584835886,
+      "mean_end_probability": 0.4426093876361847,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.0452130526304245
+    },
+    "6": {
+      "states": 4,
+      "set_cross_entropy": 3.387575149536133,
+      "top1_valid_accuracy": 0.25,
+      "top3_valid_accuracy": 0.25,
+      "top5_valid_accuracy": 0.25,
+      "mean_valid_probability_mass": 0.1180937101598829,
+      "mean_end_probability": 0.4269566014409065,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.055307199247181416
+    },
+    "7": {
+      "states": 3,
+      "set_cross_entropy": 1.6641902923583984,
+      "top1_valid_accuracy": 0.6666666666666666,
+      "top3_valid_accuracy": 0.6666666666666666,
+      "top5_valid_accuracy": 0.6666666666666666,
+      "mean_valid_probability_mass": 0.31010422731439274,
+      "mean_end_probability": 0.43816688656806946,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.06427480777104695
+    },
+    "8": {
+      "states": 1,
+      "set_cross_entropy": 3.776317596435547,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.022906886413693428,
+      "mean_end_probability": 0.41347622871398926,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.07363724708557129
+    },
+    "9": {
+      "states": 1,
+      "set_cross_entropy": 4.038881301879883,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.017617180943489075,
+      "mean_end_probability": 0.3917999267578125,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.0846562534570694
+    },
+    "10": {
+      "states": 1,
+      "set_cross_entropy": 4.547243118286133,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.010596382431685925,
+      "mean_end_probability": 0.3976263105869293,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.09178705513477325
+    },
+    "11": {
+      "states": 1,
+      "set_cross_entropy": 0.8989410400390625,
+      "top1_valid_accuracy": 1.0,
+      "top3_valid_accuracy": 1.0,
+      "top5_valid_accuracy": 1.0,
+      "mean_valid_probability_mass": 0.40700075030326843,
+      "mean_end_probability": 0.40700075030326843,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.09756866097450256
+    }
+  },
+  "by_unrevealed_count": {
+    "11": {
+      "states": 1,
+      "set_cross_entropy": 2.0654296875,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.1267637461423874,
+      "mean_end_probability": 0.1955801099538803,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.0
+    },
+    "10": {
+      "states": 1,
+      "set_cross_entropy": 2.391265869140625,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.09151370823383331,
+      "mean_end_probability": 0.3399234414100647,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.014935193583369255
+    },
+    "9": {
+      "states": 1,
+      "set_cross_entropy": 2.5035839080810547,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.08179138600826263,
+      "mean_end_probability": 0.3618358075618744,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.020657150074839592
+    },
+    "8": {
+      "states": 1,
+      "set_cross_entropy": 2.6006546020507812,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.0742250606417656,
+      "mean_end_probability": 0.37229567766189575,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.028981054201722145
+    },
+    "7": {
+      "states": 3,
+      "set_cross_entropy": 2.5863126118977866,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.6666666666666666,
+      "mean_valid_probability_mass": 0.07699570804834366,
+      "mean_end_probability": 0.2992108811934789,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.013869995872179667
+    },
+    "6": {
+      "states": 4,
+      "set_cross_entropy": 2.8265466690063477,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.5,
+      "mean_valid_probability_mass": 0.060171063989400864,
+      "mean_end_probability": 0.3548505902290344,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.016262516379356384
+    },
+    "5": {
+      "states": 5,
+      "set_cross_entropy": 3.094247817993164,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.2,
+      "mean_valid_probability_mass": 0.04623318687081337,
+      "mean_end_probability": 0.3918449878692627,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.02151085138320923
+    },
+    "4": {
+      "states": 5,
+      "set_cross_entropy": 3.4275856018066406,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.032842043042182925,
+      "mean_end_probability": 0.432862251996994,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.031175975687801838
+    },
+    "3": {
+      "states": 5,
+      "set_cross_entropy": 3.7528690338134765,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.023573148995637894,
+      "mean_end_probability": 0.43205268383026124,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.04145067371428013
+    },
+    "2": {
+      "states": 5,
+      "set_cross_entropy": 4.107036590576172,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.016567604802548885,
+      "mean_end_probability": 0.4374703049659729,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.048574911803007124
+    },
+    "1": {
+      "states": 5,
+      "set_cross_entropy": 4.763558197021484,
+      "top1_valid_accuracy": 0.0,
+      "top3_valid_accuracy": 0.0,
+      "top5_valid_accuracy": 0.0,
+      "mean_valid_probability_mass": 0.008696854952722788,
+      "mean_end_probability": 0.4347278356552124,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.05683437809348106
+    },
+    "0": {
+      "states": 5,
+      "set_cross_entropy": 0.808050537109375,
+      "top1_valid_accuracy": 1.0,
+      "top3_valid_accuracy": 1.0,
+      "top5_valid_accuracy": 1.0,
+      "mean_valid_probability_mass": 0.4493044912815094,
+      "mean_end_probability": 0.4493044912815094,
+      "end_top1_rate": 1.0,
+      "mean_occupied_probability_before_mask": 0.06343854442238808
+    }
+  },
+  "end_prediction_accuracy_completed": 1.0,
+  "premature_end_top1_rate_incomplete": 1.0,
+  "runtime_seconds": 41.290710899998885
+}
