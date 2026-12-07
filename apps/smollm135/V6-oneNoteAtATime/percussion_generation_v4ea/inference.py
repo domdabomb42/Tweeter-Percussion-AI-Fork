@@ -17,7 +17,7 @@ def selected_adapter(output_dir=OUTPUT, checkpoint="best"):
     root = Path(output_dir)
     manifest, groups = verify_dataset(root)
     if checkpoint == "best":
-        adapter = root / "checkpoints/rhythm_coverage_v1/best_adapter"
+        adapter = root / "checkpoints/rhythm_coverage_v2/best_adapter"
     else:
         candidate = Path(checkpoint).resolve()
         adapter = candidate / "adapter" if (candidate / "adapter").is_dir() else candidate

@@ -20,14 +20,16 @@ def main(argv=None):
     commands.add_parser("validate")
     training = commands.add_parser("train")
     training.add_argument("--resume-checkpoint")
-    training.add_argument("--dataset-passes", type=int, default=2)
+    training.add_argument("--dataset-passes", type=int, default=8)
     training.add_argument("--examples-per-epoch", type=int, default=536)
     training.add_argument("--lora-learning-rate", type=float, default=1e-4)
     training.add_argument("--embedding-learning-rate", type=float, default=1e-4)
     training.add_argument("--warmup-fraction", type=float, default=.1)
     training.add_argument("--accumulation", type=int, default=8)
     training.add_argument("--save-steps", type=int, default=10)
-    training.add_argument("--patience", type=int, default=3)
+    training.add_argument("--patience", type=int, default=10)
+    training.add_argument("--end-state-fraction", type=float, default=.125)
+    training.add_argument("--stop-loss-weight", type=float, default=1.0)
     training.add_argument("--seed", type=int, default=415)
     training.add_argument("--progress-seconds", type=int, default=180)
     training.add_argument("--cpu", action="store_true")
@@ -44,7 +46,7 @@ def main(argv=None):
     free.add_argument("--density-source", choices=("mean", "median", "mae"))
     free.add_argument("--temperature", type=float, default=1.0)
     free.add_argument("--seed", type=int, default=415)
-    free.add_argument("--repetitions", type=int, default=1)
+    free.add_argument("--repetitions", type=int)
     free.add_argument("--cpu", action="store_true")
     calibration = commands.add_parser("calibrate-density")
     calibration.add_argument("--checkpoint", default="best")
@@ -87,7 +89,10 @@ def main(argv=None):
                            embedding_learning_rate=args.embedding_learning_rate,
                            warmup_fraction=args.warmup_fraction,
                            accumulation=args.accumulation, save_steps=args.save_steps,
-                           patience=args.patience, seed=args.seed, cpu=args.cpu,
+                           patience=args.patience,
+                           end_state_fraction=args.end_state_fraction,
+                           stop_loss_weight=args.stop_loss_weight,
+                           seed=args.seed, cpu=args.cpu,
                            dry_run=args.dry_run, progress_seconds=args.progress_seconds)
         elif args.command == "evaluate-teacher":
             from .evaluation import teacher_forced

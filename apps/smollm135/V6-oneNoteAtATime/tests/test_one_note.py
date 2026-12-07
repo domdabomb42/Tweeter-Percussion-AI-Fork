@@ -13,10 +13,12 @@ from percussion_generation_v4ea import VERSION
 from percussion_generation_v4ea.music import encode_input
 from percussion_generation_v4ea.one_note import (
     OUTPUT_TOKENS, adjusted_logits, generate_positions, output_token_ids,
-    prompt_for_composition, prompt_from_base, reveal_order, set_mass_loss,
+    factorized_losses, prompt_for_composition, prompt_from_base, reveal_order, set_mass_loss,
     target_classes, validate_positions)
-from percussion_generation_v4ea.evaluation import calibration_rows, evaluate_cases, select_optima
-from percussion_generation_v4ea.trainer import full_sequence_loss
+from percussion_generation_v4ea.evaluation import (calibration_rows, end_classification_metrics,
+    evaluate_cases, plot_test_distributions, rank_metrics, select_optima, teacher_forced)
+from percussion_generation_v4ea.trainer import (end_phases, full_sequence_loss,
+    is_end_state, sample_partial, validation_loss)
 
 
 class TinyTokenizer:
@@ -139,9 +141,145 @@ class OneNoteTests(unittest.TestCase):
             plan = train(directory, dataset_passes=1, examples_per_epoch=2,
                          dry_run=True)
         self.assertEqual(plan["conditioning_pairs"], 2)
-        self.assertEqual(plan["train_pool"], 4)
-        self.assertEqual(plan["end_fraction_per_complete_pass"], .5)
-        self.assertEqual(plan["total_example_presentations"], 4)
+        self.assertEqual(plan["train_pool"], 2)
+        self.assertEqual(plan["end_fraction_per_complete_pass"], .125)
+        self.assertEqual(plan["total_example_presentations"], 2)
+
+    def test_default_end_schedule_is_exact_and_pair_balanced(self):
+        phases = end_phases(2688, 415)
+        self.assertEqual(len(phases), 2688)
+        for pass_index in range(8):
+            self.assertEqual(sum(is_end_state(index, pass_index, .125, phases)
+                                 for index in range(2688)), 336)
+        self.assertTrue(all(sum(is_end_state(index, pass_index, .125, phases)
+                                for pass_index in range(8)) == 1 for index in range(2688)))
+
+    def test_partial_states_change_without_repeating_until_exhaustion(self):
+        import random
+        original_state = random.getstate()
+        try:
+            random.seed(415)
+            seen = set()
+            states = [sample_partial([0, 4, 8], seen) for _ in range(7)]
+            self.assertEqual(len(seen), 7)  # 2^3 - 1 incomplete subsets
+            self.assertTrue(all(not repeated for _, repeated in states))
+            self.assertTrue(sample_partial([0, 4, 8], seen)[1])
+            random.seed(415)
+            seen_again = set()
+            self.assertEqual(states, [sample_partial([0, 4, 8], seen_again)
+                                      for _ in range(7)])
+        finally:
+            random.setstate(original_state)
+
+    def test_sampler_and_partial_history_restore_together(self):
+        import copy
+        import random
+        from percussion_generation_v4ea.coverage_sampler import draw, new_sampler
+        state = new_sampler(8, 415)
+        first = draw(state, 3)
+        seen = {first[0]: set()}
+        random.seed(123)
+        sample_partial([0, 4, 8], seen[first[0]])
+        saved = (copy.deepcopy(state), copy.deepcopy(seen), random.getstate())
+        expected_order = draw(state, 5)
+        expected_partial = sample_partial([0, 4, 8], seen[first[0]])
+        restored_state, restored_seen, restored_rng = saved
+        random.setstate(restored_rng)
+        self.assertEqual(draw(restored_state, 5), expected_order)
+        self.assertEqual(sample_partial([0, 4, 8], restored_seen[first[0]]), expected_partial)
+
+    def test_factorized_note_and_stop_targets(self):
+        logits = torch.zeros(65)
+        incomplete = factorized_losses(logits, [0, 4])
+        complete = factorized_losses(logits, [64])
+        self.assertAlmostEqual(float(incomplete["note"]), math.log(32), places=5)
+        self.assertFalse(incomplete["complete"])
+        self.assertTrue(complete["complete"])
+        self.assertEqual(float(complete["note"]), 0.0)
+        self.assertAlmostEqual(float(incomplete["total"]),
+                               float(incomplete["note"] + incomplete["stop"]))
+        high_end = logits.clone()
+        high_end[64] = 10
+        self.assertAlmostEqual(float(factorized_losses(high_end, [0, 4])["note"]),
+                               float(incomplete["note"]))
+        self.assertGreater(float(factorized_losses(high_end, [0, 4])["stop"]),
+                           float(incomplete["stop"]))
+        self.assertLess(float(factorized_losses(high_end, [64])["stop"]),
+                        float(complete["stop"]))
+        half = factorized_losses(logits, [0, 4], stop_loss_weight=.5)
+        self.assertAlmostEqual(float(half["total"]),
+                               float(half["note"] + .5*half["stop"]))
+
+    def test_teacher_masks_separate_rhythm_from_end_and_occupied(self):
+        logits = torch.zeros(65)
+        logits[64], logits[0], logits[4] = 8, 7, 6
+        original = rank_metrics(logits, [4])
+        no_end = rank_metrics(logits, [4], [64])
+        no_end_or_occupied = rank_metrics(logits, [4], [64, 0])
+        self.assertFalse(original["top1"])
+        self.assertFalse(no_end["top1"])
+        self.assertTrue(no_end_or_occupied["top1"])
+        self.assertGreater(no_end["mass"], original["mass"])
+        self.assertGreater(no_end_or_occupied["mass"], no_end["mass"])
+        metrics = end_classification_metrics([(.9, True), (.8, True),
+                                              (.2, False), (.1, False)])
+        self.assertEqual(metrics["auroc"], 1.0)
+        self.assertEqual(metrics["auprc"], 1.0)
+        self.assertEqual(metrics["balanced_accuracy_at_0p5"], 1.0)
+
+    def test_teacher_report_includes_three_prediction_views(self):
+        row = {"source": "tiny", "target_track_id": 1,
+               "target_positions": [0, 4], "base_input": self.base}
+        groups = {"validation": [row]}
+        manifest = {"output_token_ids": list(range(65)),
+                    "prepared_dataset_sha256": "tiny"}
+        model = TinyModel()
+        with TemporaryDirectory() as directory, \
+             patch("percussion_generation_v4ea.evaluation.load_inference",
+                   return_value=(model, self.tokenizer, "cpu", None,
+                                 Path(directory), manifest, groups)):
+            report = teacher_forced(directory)
+        self.assertEqual(report["states"], 3)
+        self.assertEqual(set(report["incomplete_note_prediction"]),
+                         {"all_65", "end_masked", "end_and_occupied_masked"})
+        for view in report["incomplete_note_prediction"].values():
+            self.assertEqual(view["all"]["states"], 2)
+            self.assertIn("top10_valid_accuracy", view["all"])
+            self.assertIn("one_remaining", view)
+        self.assertIn("auroc", report["end_classification"])
+
+    def test_same_repetition_seeds_are_used_across_densities(self):
+        case = {"row": {"source": "tiny"}, "condition": self.composition,
+                "reference": {0, 4}, "loop_ms": 1000}
+        observed = []
+        def fake_generate(_model, _tokenizer, _device, _composition,
+                          density, _temperature, seed, _output_ids, _cache):
+            observed.append((density, seed))
+            return [0], [{"selected_class": 64}], .01
+        with patch("percussion_generation_v4ea.evaluation.generate_positions",
+                   side_effect=fake_generate):
+            for density in (1.0, 2.0):
+                evaluate_cases(None, None, "cpu", None, [case], list(range(65)),
+                               density=density, repetitions=4, seed=415,
+                               native_export=False)
+        self.assertEqual([seed for density, seed in observed if density == 1],
+                         [seed for density, seed in observed if density == 2])
+
+    def test_four_matching_test_reports_produce_distribution_plot(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for index, name in enumerate(("1p0", "mean", "median", "mae")):
+                report = {"checkpoint": "same", "prepared_dataset_sha256": "same",
+                          "seed": 415, "repetitions": 100, "temperature": 1.0,
+                          "density": index + 1,
+                          "generated_note_count_histogram": {"0": 1, "4": 2}}
+                (root / f"free_running_test_{name}.json").write_text(json.dumps(report))
+            plot = plot_test_distributions(root)
+            self.assertTrue(plot.is_file())
+            report["seed"] = 416
+            (root / "free_running_test_mae.json").write_text(json.dumps(report))
+            with self.assertRaises(ValueError):
+                plot_test_distributions(root)
 
     def test_calibration_cannot_read_test_or_augmented_validation(self):
         original = {"source": "validation", "augmentation": None}
@@ -181,7 +319,7 @@ class OneNoteTests(unittest.TestCase):
                 "revision": "x", "codec_schema_sha256": "x"}))
             with self.assertRaises(ValueError):
                 load_new_tokenizer(root)
-            adapter = root / "checkpoints/rhythm_coverage_v1/best_adapter"
+            adapter = root / "checkpoints/rhythm_coverage_v2/best_adapter"
             adapter.mkdir(parents=True)
             (adapter / "experiment_metadata.json").write_text(json.dumps({
                 "version": "v5-countdown-positions-v1"}))
@@ -259,6 +397,9 @@ class OneNoteTests(unittest.TestCase):
                                 repetitions=1, native_export=False)
         self.assertEqual(report["empty_track_rate"], 1)
         self.assertEqual(report["generated_mean_note_count"], 0)
+        self.assertEqual(report["generated_note_count_histogram"], {0: 1})
+        self.assertEqual(report["per_composition"][0]["empty_track_rate"], 1)
+        self.assertEqual(report["percentage_notes_by_16_step_quarter"], [0.0]*4)
         self.assertGreaterEqual(report["runtime_seconds"], 0)
 
     def test_native_export_accepts_empty_generated_track(self):

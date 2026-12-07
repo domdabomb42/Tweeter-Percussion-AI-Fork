@@ -1,141 +1,116 @@
-# V6: one note at a time (SmolLM2-135M)
+# V6 one-note-at-a-time percussion: factorized V2 run
 
-V6 is an isolated experiment under `output_oneNoteAtATime_v1`. It uses the same
-pinned SmolLM2-135M base, LoRA architecture, native Tweeter sources, split
-metadata, loop rotations, trainable remapped embeddings, and fixed percussion
-preset as V5. It trains its own tokenizer and starts from the base model. V5
-tokenizers, adapters, datasets, and checkpoints are incompatible.
+The new run uses `output_oneNoteAtATime_v2`. The first V6 tokenizer, dataset,
+checkpoints, evaluation, and plots in `output_oneNoteAtATime_v1` remain intact.
+Preparation copies the compatible V1 tokenizer into V2, checks its hash and
+65 single-token output classes, then rebuilds the same source-pair dataset.
+Training starts from the pretrained SmolLM2-135M base with fresh LoRA and
+embedding optimization; it does not warm-start from the V1 adapter. The
+conditioning representation, absence of requested note count, 64 position
+tokens plus `[END]`, LoRA settings, and inference sampler are unchanged.
 
-## Representation and objective
+## Training states and losses
 
-The input starts with the V5 conditioning track array in original order, but
-without its requested note count: `["V6-ONE-NOTE-INPUT-1", tracks]`. The target
-percussion track is removed from that array. The suffix
-`PERCUSSION_SO_FAR=[...]\nNEXT_PERCUSSION=` lists only positions already
-revealed or generated, sorted ascending. No reference note count, hidden
-reference position, density, or target-track length appears in the prompt.
+Every one of the 2,688 training source pairs receives one presentation per
+dataset pass, regardless of reference track length. At the default END-state
+fraction of 0.125, each pair receives one completed state and seven incomplete
+states over eight passes. Exactly 336 completed states occur in each complete
+pass. Incomplete states use a randomly shuffled reveal order and a random
+partial size from 0 through N-1. A pair's previously seen subsets are stored
+in resumable checkpoints and avoided until its possible subsets are exhausted.
+Pairs with very short tracks can necessarily repeat partial states.
 
-The tokenizer has 65 indivisible output identifiers: `[POS_0]` through
-`[POS_63]` and `[END]`. Its **maximum** vocabulary size is 16,384; the actual
-size depends on the corpus. The model predicts exactly one of these 65 classes
-per state. Other vocabulary logits are gathered out before normalization.
-There is no EOS or language-modeling loss on the input. The decoder may select
-positions in any order; the partial input and exported track remain sorted.
+Let `z[0:64]` be the note-position logits and `z[64]` the END logit. For an
+incomplete state with valid unrevealed positions `S`:
 
-For a reference track with positions `R` and revealed positions `P`, the valid
-target set is `R - P` until complete, then `{END}`. The loss is
-`logsumexp(all 65 logits) - logsumexp(valid target logits)`. This rewards total
-probability on valid unrevealed positions, without choosing one exclusive
-next note. END is penalized at every incomplete state. Already occupied notes
-remain in the denominator and are incorrect.
-
-Each source pair with N notes defines N+1 virtual states. Preparation stores
-the conditioning text and reference positions once; it does not duplicate
-the long composition for each state. Deterministic held-out evaluation visits
-all N+1 states. Training gives each pair one randomly ordered, randomly sized
-incomplete state **and one completed END state per dataset pass**. Thus each
-pair has equal training weight regardless of N, END comprises 50% of state
-presentations, and every pair's completed state is guaranteed to be trained.
-For a length-N pair, each incomplete size has probability 1/(2N) per
-presentation. The random state and coverage permutation are checkpointed at
-completed optimizer steps. The prepared manifest reports derived state and
-partial-size counts, track-length distribution, and source frequencies.
-
-Generation starts empty. On every step it re-encodes the conditioning
-composition and the current partial track, masks occupied positions, and
-samples from the remaining positions plus END. END may be chosen immediately;
-after all 64 positions are occupied, it is the sole available class. A model
-remains loaded for the whole generation. Density is a probability adjustment,
-never an input feature: after temperature scaling, the END logit becomes
-`end_logit - log(density)`. If its probability before adjustment is p, afterward
-it is `p / (p + density * (1-p))`. Density below 1 encourages sparser tracks;
-above 1 encourages denser tracks. It does not multiply the note count directly.
-Default temperature and density are both 1.0. No top-k or top-p filtering is
-used. Each output records original and adjusted END probabilities per step.
-
-## Evaluation and runtime
-
-`evaluate-teacher` reports set loss, top-1/3/5 valid-target accuracy, valid
-probability mass, END behavior, occupied-position probability, and breakdowns
-by revealed/unrevealed count. Completed and incomplete states are separate.
-`evaluate-free` samples complete tracks from conditioning alone; it reports
-rhythm, note-count, density, empty-track, structural, native-export, and
-per-note/per-track timing metrics. Reports include `runtime_seconds` and,
-where model loading is involved, `total_runtime_seconds`.
-
-`calibrate-density` uses **only the ten original validation pairs** and the
-same seeds/repetitions at each density. It begins at 0.0625, 0.125, 0.25, 0.5,
-0.75, 1, 1.5, 2, 4, 8, and 16, refines around the metric optima, and expands
-at grid boundaries. It selects distinct optima for aggregate mean, aggregate
-median, per-composition mean and median absolute error, and exact count. Ties
-prefer lower mean absolute error, then lower density. Saved results include
-`density_calibration.json`, `density_sweep.csv`, and three PNG plots. Freeze
-calibration before final test evaluation; the test split is never used to
-choose density. Matching aggregate mean/median does not imply accurate counts
-for every individual composition.
-
-## PowerShell commands
-
-Run from this directory. The first three commands create the V6 tokenizer and
-dataset, then validate all splits. The tokenizer size is a **maximum**.
-
-```powershell
-Set-Location 'C:\Users\jklus\Downloads\APCSA Code\l2ork2\apps\smollm135\V6-oneNoteAtATime'
-python -m percussion_generation_v4ea train-tokenizer --vocab-size 16384
-python -m percussion_generation_v4ea prepare
-python -m percussion_generation_v4ea validate
+```
+note_loss = logsumexp(z[0:64]) - logsumexp(z[S])
+stop_logit = z[64] - logsumexp(z[0:64])
+stop_loss = BCEWithLogits(stop_logit, 0)
+total_loss = note_loss + stop_loss_weight * stop_loss
 ```
 
-Train two complete passes over the pair-balanced state pool, saving every ten
-successful optimizer steps. To resume an interrupted run, use the second
-command instead of starting another run:
+For a complete state, note loss is zero and `stop_loss` uses target 1. The
+default stop-loss weight is 1.0. All 64 positions, including occupied ones,
+remain in the note-loss denominator. Each presented state contributes once to
+the optimizer average; completed states receive no extra normalization. The
+training log reports total, note, and stop losses, END frequency, revealed
+sizes, unique/repeated partial states, pair coverage, and completed passes.
+Validation reports the same three losses over deterministic held-out states.
+Early stopping requires at least two complete passes and then ten stale
+validation evaluations by default. Step checkpoints save optimizer, scheduler,
+sampler, RNG, and partial-state history; `--resume-checkpoint latest` restores
+all of them.
+
+## Evaluation
+
+Teacher-forced evaluation reports the original 65-class metrics and, on every
+incomplete state, metrics with END masked and with END plus occupied positions
+masked. Each view reports top-1/3/5/10 valid accuracy, valid probability mass,
+set cross-entropy, and reciprocal rank. Breakdowns cover revealed/remaining
+counts, empty starts, partial tracks, and one remaining note. END reports mean
+probabilities by state, their difference, AUROC, AUPRC, and balanced accuracy
+at probability 0.5. AUROC and AUPRC measure ranking and threshold quality;
+they do not measure free-running rhythmic quality.
+
+Free-running test evaluation defaults to 100 seeded generations per each of
+the five original test targets, or 500 tracks per density configuration.
+Validation-only calibration defaults to 20 repetitions per original validation
+target. Natural density 1, and the frozen validation optima for mean, median,
+and per-composition MAE, use identical test seeds. Reports include all prior
+rhythm, count, export, and timing metrics, plus per-target count distributions,
+means, medians, standard deviations, empty rate, Jaccard, and exact count;
+overall count percentiles and histogram; mean/median track runtime; total
+runtime; and note frequencies in each 16-step quarter. The final four reports
+also produce `test_note_count_distributions.png`.
+
+Inference still samples one of the 65 classes, masks occupied positions,
+applies temperature, and adjusts only the END logit by `-log(density)`.
+Density is an inference-time control, never a prompt feature. The active
+Tweeter plugin is unchanged and does not use V6.
+
+## Unattended PowerShell run
+
+Run from the repository root. This block prepares V2, validates it, trains,
+evaluates teacher-forced validation and test states, calibrates on validation,
+and runs all four final test densities. Each command must succeed before the
+next begins. The first `prepare` command reuses the compatible V1 tokenizer.
 
 ```powershell
-python -m percussion_generation_v4ea train --dataset-passes 2 --examples-per-epoch 536 --lora-learning-rate 1e-4 --embedding-learning-rate 1e-4 --save-steps 10 --patience 3
-python -m percussion_generation_v4ea train --resume-checkpoint latest --dataset-passes 2 --examples-per-epoch 536 --lora-learning-rate 1e-4 --embedding-learning-rate 1e-4 --save-steps 10 --patience 3
-```
-
-Evaluate and calibrate after training:
-
-```powershell
-python -m percussion_generation_v4ea evaluate-teacher --partition validation
-python -m percussion_generation_v4ea evaluate-free --partition validation --density 1
-python -m percussion_generation_v4ea calibrate-density --repetitions 20
-python -m percussion_generation_v4ea evaluate-teacher --partition test
-python -m percussion_generation_v4ea evaluate-free --partition test --density 1
-python -m percussion_generation_v4ea evaluate-free --partition test --density-source mean
-python -m percussion_generation_v4ea evaluate-free --partition test --density-source median
-```
-
-For an unattended train-then-evaluate run, start after `prepare` and `validate`:
-
-```powershell
+Set-Location '.\apps\smollm135\V6-oneNoteAtATime'
 $ErrorActionPreference = 'Stop'
-python -m percussion_generation_v4ea train --dataset-passes 2 --examples-per-epoch 536 --save-steps 10 --patience 3
-if ($LASTEXITCODE -ne 0) { throw 'V6 training failed' }
+python -m percussion_generation_v4ea prepare
+if ($LASTEXITCODE -ne 0) { throw 'V2 preparation failed' }
+python -m percussion_generation_v4ea validate
+if ($LASTEXITCODE -ne 0) { throw 'V2 dataset validation failed' }
+python -m percussion_generation_v4ea train --dataset-passes 8 --examples-per-epoch 536 --lora-learning-rate 1e-4 --embedding-learning-rate 1e-4 --save-steps 10 --patience 10 --end-state-fraction 0.125 --stop-loss-weight 1
+if ($LASTEXITCODE -ne 0) { throw 'V2 training failed' }
 python -m percussion_generation_v4ea evaluate-teacher --partition validation
-if ($LASTEXITCODE -ne 0) { throw 'V6 validation teacher evaluation failed' }
-python -m percussion_generation_v4ea evaluate-free --partition validation --density 1
-if ($LASTEXITCODE -ne 0) { throw 'V6 validation free-running evaluation failed' }
-python -m percussion_generation_v4ea calibrate-density --repetitions 20
-if ($LASTEXITCODE -ne 0) { throw 'V6 density calibration failed' }
+if ($LASTEXITCODE -ne 0) { throw 'Teacher-forced validation failed' }
+python -m percussion_generation_v4ea calibrate-density --repetitions 20 --seed 415
+if ($LASTEXITCODE -ne 0) { throw 'Validation density calibration failed' }
 python -m percussion_generation_v4ea evaluate-teacher --partition test
-if ($LASTEXITCODE -ne 0) { throw 'V6 test teacher evaluation failed' }
-python -m percussion_generation_v4ea evaluate-free --partition test --density 1
-if ($LASTEXITCODE -ne 0) { throw 'V6 natural-density test evaluation failed' }
-python -m percussion_generation_v4ea evaluate-free --partition test --density-source mean
-if ($LASTEXITCODE -ne 0) { throw 'V6 mean-calibrated test evaluation failed' }
-python -m percussion_generation_v4ea evaluate-free --partition test --density-source median
-if ($LASTEXITCODE -ne 0) { throw 'V6 median-calibrated test evaluation failed' }
+if ($LASTEXITCODE -ne 0) { throw 'Teacher-forced test failed' }
+python -m percussion_generation_v4ea evaluate-free --partition test --density 1 --repetitions 100 --seed 415
+if ($LASTEXITCODE -ne 0) { throw 'Natural-density test failed' }
+python -m percussion_generation_v4ea evaluate-free --partition test --density-source mean --repetitions 100 --seed 415
+if ($LASTEXITCODE -ne 0) { throw 'Mean-calibrated test failed' }
+python -m percussion_generation_v4ea evaluate-free --partition test --density-source median --repetitions 100 --seed 415
+if ($LASTEXITCODE -ne 0) { throw 'Median-calibrated test failed' }
+python -m percussion_generation_v4ea evaluate-free --partition test --density-source mae --repetitions 100 --seed 415
+if ($LASTEXITCODE -ne 0) { throw 'MAE-calibrated test failed' }
 ```
 
-Each evaluation JSON contains measured `runtime_seconds`; free-running JSON
-also contains `total_runtime_seconds` including model loading.
-
-Native generation needs no note count:
+If training is interrupted, resume it before running the evaluation commands:
 
 ```powershell
-python -m percussion_generation_v4ea generate --input ..\..\L2Ork-Tweeter\sessions\canada-start-session-coll.txt --output .\generated_v6.txt --density 1 --seed 415 --loop-ms 11429
+Set-Location '.\apps\smollm135\V6-oneNoteAtATime'
+python -m percussion_generation_v4ea train --resume-checkpoint latest --dataset-passes 8 --examples-per-epoch 536 --lora-learning-rate 1e-4 --embedding-learning-rate 1e-4 --save-steps 10 --patience 10 --end-state-fraction 0.125 --stop-loss-weight 1
 ```
 
-The active Tweeter plugin remains on V5. V6 has no plugin or DPO CLI commands.
+`evaluate-free --partition validation` defaults to one repetition; pass
+`--repetitions` explicitly to change it. Test evaluation defaults to 100.
+Reports include measured `runtime_seconds` and `total_runtime_seconds` where
+model loading is included. Existing V1 evaluation remains historical and is
+not directly comparable as a controlled experiment because both the sampling
+schedule and loss changed.

@@ -56,6 +56,28 @@ def set_mass_loss(logits65, valid_classes):
         logits65.float()[..., valid_classes], dim=-1)
 
 
+def factorized_losses(logits65, valid_classes, stop_loss_weight=1.0):
+    """Set-mass note loss and binary stop loss, both from the same 65 logits."""
+    import torch
+    import torch.nn.functional as F
+    if logits65.shape[-1] != 65 or not math.isfinite(stop_loss_weight) or stop_loss_weight < 0:
+        raise ValueError("invalid factorized loss inputs")
+    logits = logits65.float()
+    complete = valid_classes == [64]
+    if not complete and (not valid_classes or any(type(i) is not int or not 0 <= i < 64
+                                                  for i in valid_classes)):
+        raise ValueError("incomplete state requires valid note classes")
+    note_logits = logits[..., :64]
+    stop_logit = logits[..., 64] - torch.logsumexp(note_logits, dim=-1)
+    stop_target = torch.ones_like(stop_logit) if complete else torch.zeros_like(stop_logit)
+    stop_loss = F.binary_cross_entropy_with_logits(stop_logit, stop_target)
+    note_loss = (torch.zeros_like(stop_loss) if complete else
+                 torch.logsumexp(note_logits, dim=-1) -
+                 torch.logsumexp(note_logits[..., valid_classes], dim=-1))
+    return {"total": note_loss + stop_loss_weight * stop_loss,
+            "note": note_loss, "stop": stop_loss, "complete": complete}
+
+
 def state_logits(model, tokenizer, device, base, revealed, output_ids):
     import torch
     ids = tokenizer.encode(prompt_from_base(base, revealed), add_special_tokens=False)

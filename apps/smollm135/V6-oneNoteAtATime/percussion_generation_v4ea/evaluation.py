@@ -26,6 +26,16 @@ def _summary(values):
             "median": statistics.median(values) if values else None}
 
 
+def _percentile(values, percent):
+    ordered = sorted(values)
+    if not ordered:
+        return None
+    position = (len(ordered) - 1) * percent / 100
+    low = math.floor(position)
+    high = math.ceil(position)
+    return ordered[low] + (ordered[high] - ordered[low]) * (position - low)
+
+
 def _teacher_bucket():
     return {"states": 0, "loss": 0.0, "top1": 0, "top3": 0, "top5": 0,
             "valid_mass": 0.0, "end_probability": 0.0,
@@ -44,6 +54,65 @@ def _finalize_teacher(bucket):
             "mean_occupied_probability_before_mask": bucket["occupied_probability"]/n if n else None}
 
 
+def _rank_bucket():
+    return {"states": 0, "loss": 0.0, "mass": 0.0, "mrr": 0.0,
+            **{f"top{k}": 0 for k in (1, 3, 5, 10)}}
+
+
+def rank_metrics(logits, valid, excluded=()):
+    """Score valid notes under one precisely specified 65-class mask."""
+    import torch
+    masked = logits.float().clone()
+    if excluded:
+        masked[list(excluded)] = -torch.inf
+    if not torch.isfinite(masked).any():
+        raise ValueError("all output classes were masked")
+    probabilities = torch.softmax(masked, dim=-1)
+    ranked = [int(i) for i in torch.argsort(masked, descending=True)
+              if torch.isfinite(masked[i])]
+    valid_set = set(valid)
+    first_rank = next(index for index, item in enumerate(ranked, 1) if item in valid_set)
+    return {"loss": float(torch.logsumexp(masked, dim=-1) -
+                           torch.logsumexp(masked[list(valid)], dim=-1)),
+            "mass": float(probabilities[list(valid)].sum()),
+            "mrr": 1 / first_rank,
+            **{f"top{k}": bool(valid_set.intersection(ranked[:k])) for k in (1, 3, 5, 10)}}
+
+
+def _finalize_rank(bucket):
+    n = bucket["states"]
+    return {"states": n, "set_cross_entropy": bucket["loss"] / n if n else None,
+            "mean_valid_probability_mass": bucket["mass"] / n if n else None,
+            "mean_reciprocal_rank": bucket["mrr"] / n if n else None,
+            **{f"top{k}_valid_accuracy": bucket[f"top{k}"] / n if n else None
+               for k in (1, 3, 5, 10)}}
+
+
+def end_classification_metrics(examples):
+    """AUROC uses pairwise ranking; AUPRC groups tied scores as one threshold."""
+    positives = [score for score, completed in examples if completed]
+    negatives = [score for score, completed in examples if not completed]
+    if not positives or not negatives:
+        return {"auroc": None, "auprc": None, "balanced_accuracy_at_0p5": None}
+    pairs = len(positives) * len(negatives)
+    auroc = sum((p > n) + .5 * (p == n) for p in positives for n in negatives) / pairs
+    grouped = Counter()
+    for score, completed in examples:
+        grouped[score] += int(completed)
+    tp = fp = 0
+    auprc = 0.0
+    for score in sorted(grouped, reverse=True):
+        count = sum(value == score for value, _ in examples)
+        new_tp = grouped[score]
+        tp += new_tp
+        fp += count - new_tp
+        auprc += (new_tp / len(positives)) * (tp / (tp + fp))
+    tpr = sum(score >= .5 for score in positives) / len(positives)
+    tnr = sum(score < .5 for score in negatives) / len(negatives)
+    return {"auroc": auroc, "auprc": auprc,
+            "balanced_accuracy_at_0p5": (tpr + tnr) / 2}
+
+
 def teacher_forced(output_dir=OUTPUT, partition="validation", cpu=False,
                    checkpoint="best", seed=415):
     import torch
@@ -52,6 +121,8 @@ def teacher_forced(output_dir=OUTPUT, partition="validation", cpu=False,
     started = time.perf_counter()
     model, tokenizer, device, _, adapter, manifest, groups = load_inference(output_dir, checkpoint, cpu)
     buckets = defaultdict(_teacher_bucket)
+    ranked_buckets = defaultdict(_rank_bucket)
+    end_examples = []
     with torch.inference_mode():
         for row in groups[partition]:
             order = reveal_order(row, seed)
@@ -61,6 +132,7 @@ def teacher_forced(output_dir=OUTPUT, partition="validation", cpu=False,
                 logits = state_logits(model, tokenizer, device, row["base_input"],
                                       revealed, manifest["output_token_ids"])
                 probabilities = torch.softmax(logits.float(), dim=-1)
+                end_examples.append((float(probabilities[64]), size == len(order)))
                 ranked = torch.argsort(logits, descending=True).tolist()
                 loss = float(set_mass_loss(logits, valid))
                 keys = ("all", "complete" if size == len(order) else "incomplete",
@@ -75,6 +147,23 @@ def teacher_forced(output_dir=OUTPUT, partition="validation", cpu=False,
                     bucket["end_probability"] += float(probabilities[64])
                     bucket["end_top1"] += ranked[0] == 64
                     bucket["occupied_probability"] += float(probabilities[revealed].sum()) if revealed else 0
+                if size < len(order):
+                    categories = ("all", f"revealed_{size}",
+                                  f"remaining_{len(order)-size}",
+                                  "empty_start" if size == 0 else "partially_completed")
+                    if len(order)-size == 1:
+                        categories += ("one_remaining",)
+                    variants = {"all_65": (), "end_masked": (64,),
+                                "end_and_occupied_masked": (64, *revealed)}
+                    for variant, excluded in variants.items():
+                        metrics = rank_metrics(logits, valid, excluded)
+                        for category in categories:
+                            bucket = ranked_buckets[(variant, category)]
+                            bucket["states"] += 1
+                            for key in ("loss", "mass", "mrr", "top1", "top3", "top5", "top10"):
+                                bucket[key] += metrics[key]
+    complete_end = _finalize_teacher(buckets["complete"])["mean_end_probability"]
+    incomplete_end = _finalize_teacher(buckets["incomplete"])["mean_end_probability"]
     report = {"partition": partition, "checkpoint": str(adapter),
               "prepared_dataset_sha256": manifest["prepared_dataset_sha256"],
               "pairs": len(groups[partition]), "states": buckets["all"]["states"],
@@ -87,6 +176,15 @@ def teacher_forced(output_dir=OUTPUT, partition="validation", cpu=False,
                                       for key, value in buckets.items() if key.startswith("unrevealed_")},
               "end_prediction_accuracy_completed": _finalize_teacher(buckets["complete"])["top1_valid_accuracy"],
               "premature_end_top1_rate_incomplete": _finalize_teacher(buckets["incomplete"])["end_top1_rate"],
+              "incomplete_note_prediction": {
+                  variant: {category: _finalize_rank(bucket)
+                            for (name, category), bucket in ranked_buckets.items() if name == variant}
+                  for variant in ("all_65", "end_masked", "end_and_occupied_masked")},
+              "end_classification": {
+                  "mean_end_probability_completed": complete_end,
+                  "mean_end_probability_incomplete": incomplete_end,
+                  "completed_minus_incomplete": complete_end - incomplete_end,
+                  **end_classification_metrics(end_examples)},
               "runtime_seconds": time.perf_counter()-started}
     path = Path(output_dir) / f"teacher_forced_{partition}.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -133,7 +231,7 @@ def evaluate_cases(model, tokenizer, device, preset, cases, output_ids, density=
     caches = logit_caches if logit_caches is not None else [None] * len(cases)
     with tempfile.TemporaryDirectory() as temporary:
         for case_index, case in enumerate(cases):
-            case_errors = []
+            case_errors, case_counts, case_jaccards = [], [], []
             for repetition in range(repetitions):
                 run_seed = seed + case_index*1000003 + repetition
                 try:
@@ -145,10 +243,13 @@ def evaluate_cases(model, tokenizer, device, preset, cases, output_ids, density=
                     actual = set(positions)
                     count_error = len(positions)-len(reference)
                     counts.append(len(positions))
+                    case_counts.append(len(positions))
                     errors.append(count_error)
                     case_errors.append(count_error)
-                    jaccards.append(len(actual & reference)/len(actual | reference)
-                                    if actual | reference else 1.0)
+                    similarity = (len(actual & reference)/len(actual | reference)
+                                  if actual | reference else 1.0)
+                    jaccards.append(similarity)
+                    case_jaccards.append(similarity)
                     patterns.add(tuple(positions))
                     frequencies.update(positions)
                     circular = _circular_gaps(positions)
@@ -170,8 +271,17 @@ def evaluate_cases(model, tokenizer, device, preset, cases, output_ids, density=
                     failures.append({"case": case_index, "repetition": repetition, "error": str(exc)})
             absolute = list(map(abs, case_errors))
             per_case.append({"source": case["row"]["source"],
+                             "target_track_id": case["row"].get("target_track_id"),
                              "reference_count": len(case["reference"]),
                              "generated_errors": case_errors,
+                             "generated_mean_note_count": statistics.mean(case_counts) if case_counts else None,
+                             "generated_median_note_count": statistics.median(case_counts) if case_counts else None,
+                             "generated_note_count_stddev": statistics.pstdev(case_counts) if case_counts else None,
+                             "generated_note_count_histogram": dict(sorted(Counter(case_counts).items())),
+                             "empty_track_rate": case_counts.count(0)/len(case_counts) if case_counts else None,
+                             "mean_rhythmic_jaccard": statistics.mean(case_jaccards) if case_jaccards else None,
+                             "exact_note_count_accuracy": sum(error == 0 for error in case_errors)/len(case_errors)
+                                                          if case_errors else None,
                              "mean_absolute_error": statistics.mean(absolute) if absolute else None,
                              "median_absolute_error": statistics.median(absolute) if absolute else None})
     n = len(cases)*repetitions
@@ -196,6 +306,9 @@ def evaluate_cases(model, tokenizer, device, preset, cases, output_ids, density=
               "generated_mean_note_count": statistics.mean(counts) if counts else None,
               "generated_median_note_count": statistics.median(counts) if counts else None,
               "generated_note_count_stddev": statistics.pstdev(counts) if counts else None,
+              "generated_note_count_histogram": dict(sorted(Counter(counts).items())),
+              "generated_note_count_percentiles": {
+                  str(percent): _percentile(counts, percent) for percent in (5, 25, 50, 75, 95)},
               "reference_mean_note_count": statistics.mean(ref_counts),
               "reference_median_note_count": statistics.median(ref_counts),
               "rhythmic_jaccard": statistics.mean(jaccards) if jaccards else None,
@@ -208,18 +321,23 @@ def evaluate_cases(model, tokenizer, device, preset, cases, output_ids, density=
               "percentage_notes_in_final_16_steps":
                   100*sum(frequencies[i] for i in range(48, 64))/sum(frequencies.values())
                   if frequencies else 0.0,
+              "percentage_notes_by_16_step_quarter": [
+                  100*sum(frequencies[i] for i in range(start, start+16))/sum(frequencies.values())
+                  if frequencies else 0.0 for start in (0, 16, 32, 48)],
               "average_inference_seconds_per_note": statistics.mean(note_durations) if note_durations else None,
               "average_inference_seconds_per_track": statistics.mean(durations) if durations else None,
+              "median_inference_seconds_per_track": statistics.median(durations) if durations else None,
               "runtime_seconds": time.perf_counter()-started,
               "per_composition": per_case, "failures": failures}
     return report
 
 
 def free_running(output_dir=OUTPUT, partition="test", density=1.0, temperature=1.0,
-                 seed=415, repetitions=1, cpu=False, checkpoint="best",
+                 seed=415, repetitions=None, cpu=False, checkpoint="best",
                  density_source=None):
     if partition not in ("validation", "validation20", "test"):
         raise ValueError("free-running evaluation requires a held-out split")
+    repetitions = (100 if partition == "test" else 1) if repetitions is None else repetitions
     started = time.perf_counter()
     model, tokenizer, device, preset, adapter, manifest, groups = load_inference(output_dir, checkpoint, cpu)
     if density_source:
@@ -242,7 +360,40 @@ def free_running(output_dir=OUTPUT, partition="test", density=1.0, temperature=1
     suffix = density_source or str(density).replace(".", "p")
     path = Path(output_dir) / f"free_running_{partition}_{suffix}.json"
     path.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    if partition == "test":
+        plot_test_distributions(output_dir)
     return report
+
+
+def plot_test_distributions(output_dir):
+    """Compare the four frozen test densities only when all reports match."""
+    root = Path(output_dir)
+    names = ("1p0", "mean", "median", "mae")
+    paths = [root / f"free_running_test_{name}.json" for name in names]
+    if not all(path.is_file() for path in paths):
+        return None
+    reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    identity = lambda item: (item["checkpoint"], item["prepared_dataset_sha256"],
+                             item["seed"], item["repetitions"], item["temperature"])
+    if any(identity(item) != identity(reports[0]) for item in reports[1:]):
+        raise ValueError("test density reports use different checkpoints, data, seeds, or repetitions")
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    fig, ax = plt.subplots(figsize=(9, 5))
+    for name, report in zip(names, reports):
+        hist = {int(key): value for key, value in report["generated_note_count_histogram"].items()}
+        x = sorted(hist)
+        ax.plot(x, [hist[count] for count in x], marker="o",
+                label=f"{name} (density {report['density']:.3g})")
+    ax.set_xlabel("Generated notes per track")
+    ax.set_ylabel("Frequency across test generations")
+    ax.legend()
+    fig.tight_layout()
+    path = root / "test_note_count_distributions.png"
+    fig.savefig(path)
+    plt.close(fig)
+    return path
 
 
 def select_optima(sweep):

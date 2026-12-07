@@ -165,10 +165,42 @@ def load_new_tokenizer(output_dir=OUTPUT):
     return tokenizer, identity
 
 
+def reuse_v1_tokenizer(output_dir=OUTPUT):
+    """Copy the compatible 65-token tokenizer without touching V1 artifacts."""
+    output = Path(output_dir)
+    old = output.parent / "output_oneNoteAtATime_v1"
+    old_identity = json.loads((old / "tokenizer_identity.json").read_text(encoding="utf-8"))
+    if (old_identity.get("version") != "v6-one-note-set-v1" or
+            old_identity.get("codec_schema_sha256") != SCHEMA_HASH or
+            old_identity.get("model_id") != MODEL_ID or
+            old_identity.get("revision") != MODEL_REVISION or
+            old_identity.get("tokenizer_sha256") != sha256(old / "tokenizer/tokenizer.json")):
+        raise ValueError("V1 tokenizer is not compatible with the unchanged V6 input/output schema")
+    if (output / "tokenizer").exists() or (output / "tokenizer_identity.json").exists():
+        raise FileExistsError("V2 tokenizer already exists")
+    output.mkdir(parents=True, exist_ok=True)
+    temporary = Path(tempfile.mkdtemp(prefix=".v2_tokenizer_", dir=output))
+    try:
+        shutil.copytree(old / "tokenizer", temporary / "tokenizer")
+        identity = {**old_identity, "version": VERSION,
+                    "source_experiment": "output_oneNoteAtATime_v1"}
+        if sha256(temporary / "tokenizer/tokenizer.json") != identity["tokenizer_sha256"]:
+            raise ValueError("copied tokenizer hash changed")
+        (temporary / "tokenizer").rename(output / "tokenizer")
+        (output / "tokenizer_identity.json").write_text(dumps(identity) + "\n", encoding="utf-8")
+    finally:
+        if temporary.exists():
+            shutil.rmtree(temporary)
+    load_new_tokenizer(output)
+    return identity
+
+
 def prepare(output_dir=OUTPUT, source_output=None, progress_seconds=180, dry_run=False):
     output = Path(output_dir)
     if (output / "manifest.json").exists() or (output / "rhythm").exists():
         raise FileExistsError("V6 dataset already exists")
+    if not dry_run and not (output / "tokenizer_identity.json").exists():
+        reuse_v1_tokenizer(output)
     tokenizer, identity = load_new_tokenizer(output)
     source, groups, sources, generated, augmentation_sha = source_groups(source_output)
     plan = {"train_pairs": len(groups["train"]), "validation_pairs": len(groups["validation"]),
@@ -223,11 +255,11 @@ def prepare(output_dir=OUTPUT, source_output=None, progress_seconds=180, dry_run
     by_source = Counter(row["source"] for row in converted["train"])
     by_length = Counter(len(row["target_positions"]) for row in converted["train"])
     stats["train"]["effective_sampling"] = {
-        "policy": "one random incomplete and one completed END state per pair per pass",
-        "end_fraction": 0.5,
+        "policy": "one state per pair per pass; default one END and seven incomplete states per pair across eight passes",
+        "default_end_fraction": 0.125,
         "incomplete_partial_size_probability_for_length_N": "1/N for sizes 0 through N-1",
-        "state_probability_for_length_N": "END: 1/2; each incomplete size: 1/(2N)",
-        "pair_presentations_per_pass": 2,
+        "default_state_probability_for_length_N": "END: 1/8; each incomplete size: 7/(8N), subject to no-repeat subset selection",
+        "pair_presentations_per_pass": 1,
         "by_original_composition_pairs": dict(sorted(by_source.items())),
         "by_track_length_pairs": dict(sorted(by_length.items()))}
     catalog = build_preset_catalog(groups, generated)
